@@ -496,7 +496,7 @@ class AccountsTab(ctk.CTkFrame):
             fg_color=COLORS["bg_secondary"],
             corner_radius=8,
             border_width=1,
-            border_color="#2F81F750",
+            border_color="#2F81F7",
         )
         tip_card.pack(fill="x", padx=20, pady=(0, 10))
 
