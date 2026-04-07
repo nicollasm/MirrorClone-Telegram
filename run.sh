@@ -22,7 +22,7 @@ if echo "$_WSL_KERNEL" | grep -qi "microsoft"; then
         if [ -S "$_RUNTIME_DIR/wayland-0" ]; then
             export DISPLAY=":0"
             export WAYLAND_DISPLAY="$_RUNTIME_DIR/wayland-0"
-        elif [ -d "/tmp/.X11-unix" ] && ls /tmp/.X11-unix/X[0-9]* >/dev/null 2>&1; then
+        elif [ -d "/tmp/.X11-unix" ] && ls /tmp/.X11-unix/X[0-9]* > /dev/null 2>&1; then
             _SOCK=$(ls /tmp/.X11-unix/X[0-9]* 2>/dev/null | head -1)
             export DISPLAY=":${_SOCK##*/X}"
         else
@@ -45,10 +45,16 @@ if [ ! -d "$VENV" ]; then
 fi
 
 # Instala dependências se necessário
-if ! "$VENV/bin/python" -c "import customtkinter" 2>/dev/null; then
+if ! "$VENV/bin/python3" -c "import customtkinter" 2>/dev/null; then
     echo "📦 Instalando dependências..."
     "$VENV/bin/pip" install -r "$SCRIPT_DIR/requirements.txt"
 fi
+
+# Limpa caches Python desatualizados (garante código novo sempre executa)
+echo "🧹 Limpando caches Python..."
+find "$SCRIPT_DIR" -type d -name __pycache__ \
+    ! -path "$SCRIPT_DIR/venv/*" \
+    -exec rm -rf {} + 2>/dev/null || true
 
 # Verifica .env
 if [ ! -f "$SCRIPT_DIR/.env" ]; then
@@ -59,4 +65,4 @@ if [ ! -f "$SCRIPT_DIR/.env" ]; then
 fi
 
 echo "🚀 Abrindo interface gráfica..."
-"$VENV/bin/python" "$SCRIPT_DIR/main.py"
+"$VENV/bin/python3" "$SCRIPT_DIR/main.py"

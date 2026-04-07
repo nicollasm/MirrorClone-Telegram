@@ -12,6 +12,7 @@ Requisitos:
 
 import sys
 import logging
+import logging.handlers
 import traceback
 import threading
 from pathlib import Path
@@ -31,19 +32,20 @@ if sys.version_info < (3, 10):
     print(f"   Versão atual: {sys.version}")
     sys.exit(1)
 
+
 # ================================================================
 # Configura logging global
 # ================================================================
-def setup_logging():
+def setup_logging() -> logging.Logger:
     """Configura o logging para arquivo e console."""
     log_dir = PROJECT_ROOT / "logs"
     log_dir.mkdir(exist_ok=True)
     log_file = log_dir / "mirrorclone.log"
 
-    # Handler de arquivo (rotativo)
+    # Handler de arquivo (rotativo) – captura TUDO no arquivo
     file_handler = logging.handlers.RotatingFileHandler(
         log_file,
-        maxBytes=10 * 1024 * 1024,  # 10MB
+        maxBytes=10 * 1024 * 1024,  # 10MB por arquivo
         backupCount=5,
         encoding="utf-8",
     )
@@ -53,16 +55,17 @@ def setup_logging():
         datefmt="%Y-%m-%d %H:%M:%S"
     ))
 
-    # Handler de console (menos verboso)
+    # Handler de console – apenas INFO e acima
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(logging.INFO)
     console_handler.setFormatter(logging.Formatter(
         "[%(levelname)s] %(message)s"
     ))
 
-    # Handler para suprimir logs desnecessários do Telethon
+    # Silencia libs barulhentas
     logging.getLogger("telethon").setLevel(logging.WARNING)
     logging.getLogger("asyncio").setLevel(logging.WARNING)
+    logging.getLogger("PIL").setLevel(logging.WARNING)
 
     # Configura root logger
     root_logger = logging.getLogger()
@@ -73,40 +76,48 @@ def setup_logging():
     return logging.getLogger("mirrorclone.main")
 
 
-# Importa RotatingFileHandler ANTES de chamar setup_logging
-import logging.handlers
-
 logger = setup_logging()
 
 
 def main():
-    """Função principal — inicializa e executa o aplicativo."""
+    """Função principal — inicializa banco e executa o aplicativo."""
     logger.info("=" * 60)
     logger.info("  MirrorClone Telegram — Iniciando...")
     logger.info(f"  Python {sys.version}")
     logger.info("=" * 60)
 
-    # Inicializa o banco de dados
+    # ── Inicializa o banco de dados ───────────────────────────────
     logger.info("Inicializando banco de dados...")
-    from core.db import get_db
-    db = get_db()
+    try:
+        from core.db import get_db
+        db = get_db()
+        jobs = db.get_jobs()
+        accounts = db.get_accounts()
+        logger.info(
+            f"Banco OK — {len(jobs)} job(s), {len(accounts)} conta(s)"
+        )
+    except Exception as e:
+        logger.critical(f"Erro fatal ao inicializar banco: {e}", exc_info=True)
+        print(f"\n❌ ERRO CRÍTICO ao inicializar banco: {e}")
+        sys.exit(1)
 
-    # Cria e exibe a janela principal
+    # ── Cria e exibe a janela principal ───────────────────────────
     logger.info("Iniciando interface gráfica...")
     try:
         import tkinter as tk
         from tkinter import messagebox
         from gui.app import App
 
-        # Intercepta QUALQUER exceção em callbacks Tkinter e mostra na tela
+        # Intercepta QUALQUER exceção em callbacks Tkinter
         def _tk_exception_handler(exc_type, exc_value, exc_tb):
+            """Captura erros de callbacks Tkinter e loga + mostra ao usuário."""
             msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
-            logger.error(f"Exceção no callback Tkinter:\n{msg}")
+            logger.error(f"Exceção em callback Tkinter:\n{msg}")
             try:
                 messagebox.showerror(
                     "Erro Interno",
                     f"{exc_type.__name__}: {exc_value}\n\n"
-                    f"Veja os detalhes em logs/mirrorclone.log"
+                    f"Detalhes completos em: logs/mirrorclone.log"
                 )
             except Exception:
                 pass
@@ -114,8 +125,9 @@ def main():
         tk.Tk.report_callback_exception = lambda self, *args: _tk_exception_handler(*args)
 
         app = App()
-        logger.info("Interface carregada com sucesso. Iniciando event loop Tkinter...")
+        logger.info("Interface carregada. Iniciando event loop Tkinter...")
         app.mainloop()
+
     except KeyboardInterrupt:
         logger.info("Encerrado pelo usuário (Ctrl+C).")
     except Exception as e:
