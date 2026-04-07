@@ -78,44 +78,12 @@ import logging.handlers
 logger = setup_logging()
 
 
-def check_dependencies():
-    """Verifica se todas as dependências estão instaladas."""
-    required = {
-        "customtkinter": "customtkinter",
-        "telethon": "telethon",
-        "PIL": "pillow",
-        "rich": "rich",
-        "dotenv": "python-dotenv",
-        "aiofiles": "aiofiles",
-    }
-
-    missing = []
-    for module, package in required.items():
-        try:
-            __import__(module)
-        except ImportError:
-            missing.append(package)
-
-    if missing:
-        logger.error(
-            f"Dependências ausentes: {', '.join(missing)}\n"
-            f"Execute: pip install -r requirements.txt"
-        )
-        print(f"\n❌ Instale as dependências primeiro:")
-        print(f"   pip install -r requirements.txt\n")
-        print(f"   Faltando: {', '.join(missing)}")
-        sys.exit(1)
-
-
 def main():
     """Função principal — inicializa e executa o aplicativo."""
     logger.info("=" * 60)
-    logger.info(f"  MirrorClone Telegram — Iniciando...")
+    logger.info("  MirrorClone Telegram — Iniciando...")
     logger.info(f"  Python {sys.version}")
     logger.info("=" * 60)
-
-    # Verifica dependências
-    check_dependencies()
 
     # Inicializa o banco de dados
     logger.info("Inicializando banco de dados...")
