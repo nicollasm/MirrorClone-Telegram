@@ -1,0 +1,3 @@
+"""
+Pacotes core e utils
+"""

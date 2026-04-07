@@ -1,0 +1,30 @@
+# MirrorClone Telegram - Dependências
+# Python 3.12+
+
+# Telegram
+telethon>=1.36.0
+
+# Interface Gráfica
+customtkinter>=5.2.2
+pillow>=10.4.0
+
+# Banco de Dados (builtin, mas listado para clareza)
+# sqlite3
+
+# Logs coloridos
+rich>=13.9.4
+
+# Arquivo assíncrono
+aiofiles>=24.1.0
+
+# Variáveis de ambiente
+python-dotenv>=1.0.1
+
+# Criptografia para sessões (dependência do Telethon)
+cryptg>=0.4.0
+
+# Suporte a proxy SOCKS5
+PySocks>=1.7.1
+
+# Utilitários
+humanize>=4.11.0
