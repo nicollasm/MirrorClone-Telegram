@@ -476,43 +476,66 @@ class ConfigTab(ctk.CTkFrame):
             pause_max = int(self._pause_max.get() or "90")
             max_per_hour = int(self._max_per_hour.get() or "200")
             max_parallel = int(self._max_parallel.get() or "3")
-        except ValueError:
-            self.app.show_error("Valores numéricos inválidos nas configurações.")
+            batch_size = int(self._batch_size.get())
+            delay_base = round(float(self._delay_base.get()), 2)
+            delay_random = round(float(self._delay_random.get()), 2)
+        except ValueError as e:
+            self.app.show_error(f"Valores numéricos inválidos: {e}")
             return
 
-        from core.db import get_db
-        db = get_db()
+        name = self._job_name.get().strip() or f"{source} → {dest}"
+        mode = self._mode_var.get()
+        date_from = self._date_from.get().strip() or None
+        date_to = self._date_to.get().strip() or None
 
-        job_data = {
-            "name": self._job_name.get().strip() or f"{source} → {dest}",
-            "source_channel": source,
-            "dest_channel": dest,
-            "mode": self._mode_var.get(),
-            "batch_size": int(self._batch_size.get()),
-            "delay_base": round(self._delay_base.get(), 2),
-            "delay_random": round(self._delay_random.get(), 2),
-            "batch_pause_min": pause_min,
-            "batch_pause_max": pause_max,
-            "max_per_hour": max_per_hour,
-            "max_parallel": max_parallel,
-            "filter_date_from": self._date_from.get() or None,
-            "filter_date_to": self._date_to.get() or None,
-        }
+        try:
+            from core.db import get_db
+            db = get_db()
 
-        if self._editing_job_id:
-            # Atualiza job existente
-            fields = ", ".join([f"{k}=?" for k in job_data.keys()])
-            values = list(job_data.values()) + [self._editing_job_id]
-            db.conn.execute(
-                f"UPDATE clone_jobs SET {fields} WHERE id=?", values
-            )
-            db.conn.commit()
-            self.app.show_info(f"Job #{self._editing_job_id} atualizado!")
-        else:
-            # Cria novo job
-            job_id = db.create_job(**job_data)
-            self._editing_job_id = job_id
-            self.app.show_info(f"Job #{job_id} criado com sucesso!")
+            if self._editing_job_id:
+                # Atualiza job existente — UPDATE explícito com colunas corretas
+                db.conn.execute("""
+                    UPDATE clone_jobs SET
+                        name=?, source_channel=?, dest_channel=?, mode=?,
+                        batch_size=?, delay_base=?, delay_random=?,
+                        batch_pause_min=?, batch_pause_max=?,
+                        max_per_hour=?, max_parallel=?,
+                        filter_date_from=?, filter_date_to=?
+                    WHERE id=?
+                """, (
+                    name, source, dest, mode,
+                    batch_size, delay_base, delay_random,
+                    pause_min, pause_max,
+                    max_per_hour, max_parallel,
+                    date_from, date_to,
+                    self._editing_job_id,
+                ))
+                db.conn.commit()
+                self.app.show_info(f"Job #{self._editing_job_id} atualizado!")
+            else:
+                # Cria novo job com argumentos explícitos
+                job_id = db.create_job(
+                    source_channel=source,
+                    dest_channel=dest,
+                    mode=mode,
+                    name=name,
+                    batch_size=batch_size,
+                    delay_base=delay_base,
+                    delay_random=delay_random,
+                    batch_pause_min=pause_min,
+                    batch_pause_max=pause_max,
+                    max_per_hour=max_per_hour,
+                    max_parallel=max_parallel,
+                    filter_date_from=date_from,
+                    filter_date_to=date_to,
+                )
+                self._editing_job_id = job_id
+                self.app.show_info(f"Job #{job_id} criado com sucesso!")
+
+        except Exception as e:
+            import traceback
+            self.app.show_error(f"Erro ao salvar job:\n{e}\n\n{traceback.format_exc()[:400]}")
+            return
 
         self.refresh_job_list()
         self.app.refresh_all_dropdowns()
