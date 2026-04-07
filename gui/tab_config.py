@@ -397,7 +397,7 @@ class ConfigTab(ctk.CTkFrame):
 
         ctk.CTkLabel(
             item,
-            text=f"#{job['id']} {job['name'][:25]}",
+            text=f"#{job['id']} {(job.get('name') or '')[:25]}",
             font=("Inter", 11, "bold"),
             text_color=COLORS["text_primary"] if is_active else COLORS["text_secondary"],
             anchor="w",

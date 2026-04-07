@@ -12,6 +12,7 @@ Requisitos:
 
 import sys
 import logging
+import traceback
 import threading
 from pathlib import Path
 
@@ -93,7 +94,25 @@ def main():
     # Cria e exibe a janela principal
     logger.info("Iniciando interface gráfica...")
     try:
+        import tkinter as tk
+        from tkinter import messagebox
         from gui.app import App
+
+        # Intercepta QUALQUER exceção em callbacks Tkinter e mostra na tela
+        def _tk_exception_handler(exc_type, exc_value, exc_tb):
+            msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+            logger.error(f"Exceção no callback Tkinter:\n{msg}")
+            try:
+                messagebox.showerror(
+                    "Erro Interno",
+                    f"{exc_type.__name__}: {exc_value}\n\n"
+                    f"Veja os detalhes em logs/mirrorclone.log"
+                )
+            except Exception:
+                pass
+
+        tk.Tk.report_callback_exception = lambda self, *args: _tk_exception_handler(*args)
+
         app = App()
         logger.info("Interface carregada com sucesso. Iniciando event loop Tkinter...")
         app.mainloop()
