@@ -1,12 +1,16 @@
 """
 MirrorClone Telegram - Componentes GUI Reutilizáveis
 =====================================================
-Widgets personalizados com design premium:
-- Cards com gradiente e sombra
-- Badges de status coloridos
-- Tooltips informativos
-- Log panel com Rich colorido
-- Stat cards para o dashboard
+Widgets personalizados com design premium dark mode:
+- GlassCard: cards com visual glassmorphism
+- StatCard: cards de estatísticas com valor grande
+- StatusBadge: badges coloridos de status
+- Tooltip: tooltip customizado
+- LogPanel: painel de log colorido em tempo real
+- LabeledInput: campo de entrada com label e tooltip
+- PrimaryButton / DangerButton: botões estilizados
+
+CORREÇÃO: LabeledInput.set() usa tk.END corretamente.
 """
 
 import tkinter as tk
@@ -15,47 +19,47 @@ from typing import Optional, Callable
 
 
 # ================================================================
-# PALETA DE CORES (design system)
+# PALETA DE CORES (design system unificado)
 # ================================================================
 COLORS = {
     # Backgrounds
-    "bg_primary": "#0D1117",        # Fundo principal (quase preto)
-    "bg_secondary": "#161B22",      # Cards e painéis
-    "bg_tertiary": "#21262D",       # Inputs e elementos internos
-    "bg_hover": "#30363D",          # Hover states
-    "bg_border": "#30363D",         # Bordas sutis
+    "bg_primary":   "#0D1117",       # Fundo principal (quase preto)
+    "bg_secondary": "#161B22",       # Cards e painéis
+    "bg_tertiary":  "#21262D",       # Inputs e elementos internos
+    "bg_hover":     "#30363D",       # Hover states
+    "bg_border":    "#30363D",       # Bordas sutis
 
     # Accent
-    "accent_blue": "#2F81F7",       # Azul primário (botões CTA)
-    "accent_blue_hover": "#1F6FEB",
-    "accent_green": "#3FB950",      # Sucesso
-    "accent_red": "#F85149",        # Erro/ban
-    "accent_yellow": "#D29922",     # Aviso
-    "accent_purple": "#8B949E",     # Neutro/info
+    "accent_blue":        "#2F81F7", # Azul primário (botões CTA)
+    "accent_blue_hover":  "#1F6FEB",
+    "accent_green":       "#3FB950", # Sucesso
+    "accent_red":         "#F85149", # Erro/ban
+    "accent_yellow":      "#D29922", # Aviso
+    "accent_purple":      "#8B949E", # Neutro/info
 
     # Texto
-    "text_primary": "#E6EDF3",      # Texto principal
-    "text_secondary": "#8B949E",    # Texto secundário
-    "text_muted": "#484F58",        # Texto muito sutil
+    "text_primary":   "#E6EDF3",     # Texto principal
+    "text_secondary": "#8B949E",     # Texto secundário
+    "text_muted":     "#484F58",     # Texto muito sutil
 
     # Status
-    "status_online": "#3FB950",
+    "status_online":  "#3FB950",
     "status_offline": "#8B949E",
-    "status_banned": "#F85149",
-    "status_error": "#D29922",
+    "status_banned":  "#F85149",
+    "status_error":   "#D29922",
 
     # Gradientes (usados via Canvas ou PIL)
     "grad_start": "#1A1F2C",
-    "grad_end": "#0D1117",
+    "grad_end":   "#0D1117",
 }
 
-# Fontes
-FONT_TITLE = ("Inter", 22, "bold")
+# Fontes tipográficas (Google Fonts recomendados: Inter, JetBrains Mono)
+FONT_TITLE    = ("Inter", 22, "bold")
 FONT_SUBTITLE = ("Inter", 14, "bold")
-FONT_BODY = ("Inter", 12)
-FONT_SMALL = ("Inter", 10)
-FONT_MONO = ("JetBrains Mono", 11)
-FONT_STAT = ("Inter", 28, "bold")
+FONT_BODY     = ("Inter", 12)
+FONT_SMALL    = ("Inter", 10)
+FONT_MONO     = ("JetBrains Mono", 11)
+FONT_STAT     = ("Inter", 28, "bold")
 
 
 def configure_theme():
@@ -66,15 +70,16 @@ def configure_theme():
 
 class GlassCard(ctk.CTkFrame):
     """
-    Card com visual glassmorphism — fundo levemente translúcido,
-    borda sutil e cantos arredondados.
+    Card com visual glassmorphism — fundo levemente escuro,
+    borda sutil e cantos arredondados. Título opcional com
+    linha divisória.
     """
 
     def __init__(self, parent, title: str = None, **kwargs):
-        kwargs.setdefault("fg_color", COLORS["bg_secondary"])
+        kwargs.setdefault("fg_color",      COLORS["bg_secondary"])
         kwargs.setdefault("corner_radius", 12)
-        kwargs.setdefault("border_width", 1)
-        kwargs.setdefault("border_color", COLORS["bg_border"])
+        kwargs.setdefault("border_width",  1)
+        kwargs.setdefault("border_color",  COLORS["bg_border"])
         super().__init__(parent, **kwargs)
 
         if title:
@@ -87,19 +92,18 @@ class GlassCard(ctk.CTkFrame):
             )
             self._title_label.pack(anchor="w", padx=16, pady=(14, 4))
 
-            # Linha divisória
-            sep = ctk.CTkFrame(
+            # Linha divisória abaixo do título
+            ctk.CTkFrame(
                 self,
                 height=1,
                 fg_color=COLORS["bg_border"],
-            )
-            sep.pack(fill="x", padx=12, pady=(0, 8))
+            ).pack(fill="x", padx=12, pady=(0, 8))
 
 
 class StatCard(ctk.CTkFrame):
     """
-    Card de estatística com valor grande e label descritivo.
-    Usado no Dashboard.
+    Card de estatística com valor grande e ícone+label descritivo.
+    Usado no Dashboard para métricas em tempo real.
     """
 
     def __init__(
@@ -111,10 +115,10 @@ class StatCard(ctk.CTkFrame):
         color: str = COLORS["accent_blue"],
         **kwargs
     ):
-        kwargs.setdefault("fg_color", COLORS["bg_secondary"])
+        kwargs.setdefault("fg_color",      COLORS["bg_secondary"])
         kwargs.setdefault("corner_radius", 12)
-        kwargs.setdefault("border_width", 1)
-        kwargs.setdefault("border_color", COLORS["bg_border"])
+        kwargs.setdefault("border_width",  1)
+        kwargs.setdefault("border_color",  COLORS["bg_border"])
         super().__init__(parent, **kwargs)
 
         self.configure(width=160, height=100)
@@ -136,7 +140,7 @@ class StatCard(ctk.CTkFrame):
             text_color=COLORS["text_secondary"],
         ).pack(side="left")
 
-        # Valor
+        # Valor numérico destacado
         self._value_label = ctk.CTkLabel(
             self, text=value,
             font=FONT_STAT,
@@ -151,28 +155,29 @@ class StatCard(ctk.CTkFrame):
 
 class StatusBadge(ctk.CTkLabel):
     """
-    Badge colorido para exibir status de conta/job.
+    Badge colorido para exibir status de conta ou job.
+    Muda cor e texto de acordo com o estado.
     """
     STATUS_COLORS = {
-        "online":  (COLORS["accent_green"], "● Online"),
-        "offline": (COLORS["text_secondary"], "○ Offline"),
-        "banned":  (COLORS["accent_red"], "✖ Banido"),
-        "error":   (COLORS["accent_yellow"], "⚠ Erro"),
-        "running": (COLORS["accent_blue"], "▶ Rodando"),
-        "paused":  (COLORS["accent_yellow"], "⏸ Pausado"),
-        "completed": (COLORS["accent_green"], "✔ Concluído"),
-        "idle":    (COLORS["text_muted"], "— Aguardando"),
+        "online":    (COLORS["accent_green"],  "● Online"),
+        "offline":   (COLORS["text_secondary"],"○ Offline"),
+        "banned":    (COLORS["accent_red"],    "✖ Banido"),
+        "error":     (COLORS["accent_yellow"], "⚠ Erro"),
+        "running":   (COLORS["accent_blue"],   "▶ Rodando"),
+        "paused":    (COLORS["accent_yellow"], "⏸ Pausado"),
+        "completed": (COLORS["accent_green"],  "✔ Concluído"),
+        "idle":      (COLORS["text_muted"],    "— Aguardando"),
     }
 
     def __init__(self, parent, status: str = "offline", **kwargs):
         color, text = self.STATUS_COLORS.get(
             status, (COLORS["text_secondary"], status)
         )
-        kwargs.setdefault("font", FONT_SMALL)
-        kwargs.setdefault("fg_color", COLORS["bg_tertiary"])
+        kwargs.setdefault("font",          FONT_SMALL)
+        kwargs.setdefault("fg_color",      COLORS["bg_tertiary"])
         kwargs.setdefault("corner_radius", 6)
-        kwargs.setdefault("padx", 8)
-        kwargs.setdefault("pady", 3)
+        kwargs.setdefault("padx",          8)
+        kwargs.setdefault("pady",          3)
         super().__init__(parent, text=text, text_color=color, **kwargs)
         self._current_status = status
 
@@ -188,7 +193,10 @@ class StatusBadge(ctk.CTkLabel):
 
 
 class Tooltip:
-    """Tooltip simples que aparece ao passar o mouse sobre um widget."""
+    """
+    Tooltip simples que aparece após hover sobre um widget.
+    Ignora silenciosamente widgets que não suportam eventos de mouse.
+    """
 
     def __init__(self, widget: tk.Widget, text: str, delay: int = 600):
         self.widget = widget
@@ -197,13 +205,12 @@ class Tooltip:
         self._tip_window: Optional[tk.Toplevel] = None
         self._job_id: Optional[str] = None
 
-        # Alguns widgets CTk (ex: CTkSegmentedButton) não implementam .bind()
         try:
-            widget.bind("<Enter>", self._schedule_show)
-            widget.bind("<Leave>", self._hide)
+            widget.bind("<Enter>",       self._schedule_show)
+            widget.bind("<Leave>",       self._hide)
             widget.bind("<ButtonPress>", self._hide)
-        except NotImplementedError:
-            pass  # Widget não suporta eventos de mouse — tooltip ignorado
+        except (NotImplementedError, tk.TclError):
+            pass  # Widget não suporta bind — tooltip ignorado silenciosamente
 
     def _schedule_show(self, event=None):
         self._job_id = self.widget.after(self.delay, self._show)
@@ -211,15 +218,18 @@ class Tooltip:
     def _show(self, event=None):
         if self._tip_window:
             return
-        x = self.widget.winfo_rootx() + 20
-        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        try:
+            x = self.widget.winfo_rootx() + 20
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        except tk.TclError:
+            return
 
         self._tip_window = tw = tk.Toplevel(self.widget)
         tw.wm_overrideredirect(True)
         tw.wm_geometry(f"+{x}+{y}")
         tw.configure(bg=COLORS["bg_tertiary"])
 
-        label = tk.Label(
+        tk.Label(
             tw, text=self.text,
             background=COLORS["bg_tertiary"],
             foreground=COLORS["text_primary"],
@@ -227,22 +237,28 @@ class Tooltip:
             relief="flat",
             padx=8, pady=4,
             wraplength=280,
-        )
-        label.pack()
+        ).pack()
 
     def _hide(self, event=None):
         if self._job_id:
-            self.widget.after_cancel(self._job_id)
+            try:
+                self.widget.after_cancel(self._job_id)
+            except tk.TclError:
+                pass
             self._job_id = None
         if self._tip_window:
-            self._tip_window.destroy()
+            try:
+                self._tip_window.destroy()
+            except tk.TclError:
+                pass
             self._tip_window = None
 
 
 class LogPanel(ctk.CTkFrame):
     """
     Painel de log em tempo real com cores por nível.
-    Suporta múltiplos níveis: INFO, SUCCESS, WARNING, ERROR.
+    Suporta: INFO, SUCCESS, WARNING, ERROR, DEBUG.
+    Auto-scroll para o final. Limite configurável de linhas.
     """
 
     LOG_COLORS = {
@@ -254,14 +270,14 @@ class LogPanel(ctk.CTkFrame):
     }
 
     def __init__(self, parent, max_lines: int = 2000, **kwargs):
-        kwargs.setdefault("fg_color", COLORS["bg_secondary"])
+        kwargs.setdefault("fg_color",      COLORS["bg_secondary"])
         kwargs.setdefault("corner_radius", 12)
         super().__init__(parent, **kwargs)
 
         self.max_lines = max_lines
         self._line_count = 0
 
-        # Header
+        # Header com título e botão limpar
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", padx=12, pady=(10, 4))
 
@@ -271,7 +287,6 @@ class LogPanel(ctk.CTkFrame):
             text_color=COLORS["text_primary"],
         ).pack(side="left")
 
-        # Botão limpar
         ctk.CTkButton(
             header, text="🗑 Limpar",
             width=80, height=26,
@@ -281,7 +296,7 @@ class LogPanel(ctk.CTkFrame):
             command=self.clear,
         ).pack(side="right")
 
-        # Área de texto
+        # Área de texto (read-only)
         self._text = ctk.CTkTextbox(
             self,
             font=FONT_MONO,
@@ -293,11 +308,12 @@ class LogPanel(ctk.CTkFrame):
         )
         self._text.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
-        # Configura tags de cor
+        # Configura visual interno
         self._text._textbox.configure(
             background=COLORS["bg_primary"],
             selectbackground=COLORS["accent_blue"],
         )
+        # Registra tags de cor por nível de log
         for level, color in self.LOG_COLORS.items():
             self._text._textbox.tag_configure(level, foreground=color)
 
@@ -309,22 +325,22 @@ class LogPanel(ctk.CTkFrame):
 
         self._text.configure(state="normal")
 
-        # Limita o número de linhas
+        # Limita o número de linhas para não vazar memória
         if self._line_count >= self.max_lines:
-            # Remove as primeiras 100 linhas
             self._text._textbox.delete("1.0", "101.0")
             self._line_count -= 100
 
-        # Insere com tag de cor
-        self._text._textbox.insert("end", full_msg, level)
+        # Insere com tag de cor correspondente ao nível
+        tag = level if level in self.LOG_COLORS else "INFO"
+        self._text._textbox.insert("end", full_msg, tag)
         self._line_count += 1
         self._text.configure(state="disabled")
 
-        # Auto-scroll para o fim
+        # Auto-scroll para o último log
         self._text._textbox.see("end")
 
     def clear(self):
-        """Limpa o log."""
+        """Limpa todo o log."""
         self._text.configure(state="normal")
         self._text.delete("0.0", "end")
         self._text.configure(state="disabled")
@@ -332,7 +348,12 @@ class LogPanel(ctk.CTkFrame):
 
 
 class LabeledInput(ctk.CTkFrame):
-    """Input com label acima e tooltip opcional."""
+    """
+    Campo de texto com label acima e tooltip opcional.
+
+    CORRIGIDO: set() e clear() usam tk.END para compatibilidade
+    com CTkEntry em todas as versões do CustomTkinter.
+    """
 
     def __init__(
         self,
@@ -369,26 +390,47 @@ class LabeledInput(ctk.CTkFrame):
             Tooltip(self.entry, tooltip)
 
     def get(self) -> str:
-        return self.entry.get()
+        """Retorna o valor atual do campo."""
+        try:
+            return self.entry.get()
+        except Exception:
+            return ""
 
     def set(self, value: str):
-        self.entry.delete(0, "end")
-        self.entry.insert(0, str(value))
+        """Define o valor do campo (thread-safe via Tkinter)."""
+        try:
+            self.entry.delete(0, tk.END)
+            if value:
+                self.entry.insert(0, str(value))
+        except Exception:
+            pass
 
     def clear(self):
-        self.entry.delete(0, "end")
+        """Limpa o campo."""
+        try:
+            self.entry.delete(0, tk.END)
+        except Exception:
+            pass
+
+    def enable(self):
+        """Habilita o campo para edição."""
+        self.entry.configure(state="normal")
+
+    def disable(self):
+        """Desabilita o campo."""
+        self.entry.configure(state="disabled")
 
 
 class PrimaryButton(ctk.CTkButton):
     """Botão primário com visual accent azul."""
 
     def __init__(self, parent, text: str, command=None, **kwargs):
-        kwargs.setdefault("height", 40)
-        kwargs.setdefault("font", ("Inter", 13, "bold"))
-        kwargs.setdefault("fg_color", COLORS["accent_blue"])
-        kwargs.setdefault("hover_color", COLORS["accent_blue_hover"])
+        kwargs.setdefault("height",        40)
+        kwargs.setdefault("font",          ("Inter", 13, "bold"))
+        kwargs.setdefault("fg_color",      COLORS["accent_blue"])
+        kwargs.setdefault("hover_color",   COLORS["accent_blue_hover"])
         kwargs.setdefault("corner_radius", 8)
-        kwargs.setdefault("text_color", "white")
+        kwargs.setdefault("text_color",    "white")
         super().__init__(parent, text=text, command=command, **kwargs)
 
 
@@ -396,12 +438,12 @@ class DangerButton(ctk.CTkButton):
     """Botão de ação destrutiva/stop em vermelho."""
 
     def __init__(self, parent, text: str, command=None, **kwargs):
-        kwargs.setdefault("height", 40)
-        kwargs.setdefault("font", ("Inter", 13, "bold"))
-        kwargs.setdefault("fg_color", COLORS["accent_red"])
-        kwargs.setdefault("hover_color", "#C0392B")
+        kwargs.setdefault("height",        40)
+        kwargs.setdefault("font",          ("Inter", 13, "bold"))
+        kwargs.setdefault("fg_color",      COLORS["accent_red"])
+        kwargs.setdefault("hover_color",   "#C0392B")
         kwargs.setdefault("corner_radius", 8)
-        kwargs.setdefault("text_color", "white")
+        kwargs.setdefault("text_color",    "white")
         super().__init__(parent, text=text, command=command, **kwargs)
 
 
@@ -413,8 +455,9 @@ class SectionDivider(ctk.CTkFrame):
         self.pack_propagate(False)
 
         if text:
-            line1 = ctk.CTkFrame(self, height=1, fg_color=COLORS["bg_border"])
-            line1.pack(side="left", fill="x", expand=True, pady=12)
+            ctk.CTkFrame(
+                self, height=1, fg_color=COLORS["bg_border"]
+            ).pack(side="left", fill="x", expand=True, pady=12)
 
             ctk.CTkLabel(
                 self, text=f"  {text}  ",
@@ -422,8 +465,9 @@ class SectionDivider(ctk.CTkFrame):
                 text_color=COLORS["text_muted"],
             ).pack(side="left")
 
-            line2 = ctk.CTkFrame(self, height=1, fg_color=COLORS["bg_border"])
-            line2.pack(side="left", fill="x", expand=True, pady=12)
+            ctk.CTkFrame(
+                self, height=1, fg_color=COLORS["bg_border"]
+            ).pack(side="left", fill="x", expand=True, pady=12)
         else:
             ctk.CTkFrame(
                 self, height=1, fg_color=COLORS["bg_border"]

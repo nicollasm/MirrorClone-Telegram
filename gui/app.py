@@ -8,6 +8,11 @@ Arquitetura:
 - Thread principal (Tkinter): GUI + renderização
 - Thread secundária (asyncio): operações Telegram assíncronas
 - Comunicação via queue.Queue e widget.after()
+
+CORREÇÕES APLICADAS (v2):
+- refresh_all_dropdowns() atualiza Dashboard + Config + History
+- show_info() / show_error() thread-safe via call_in_gui_thread
+- Navegação entre abas chama refresh correto em cada aba
 """
 
 import asyncio
@@ -33,7 +38,7 @@ logger = logging.getLogger(__name__)
 class App(ctk.CTk):
     """
     Janela principal do MirrorClone Telegram.
-    
+
     Responsabilidades:
     - Inicializar e organizar todas as abas
     - Gerenciar o event loop asyncio em thread separada
@@ -46,7 +51,7 @@ class App(ctk.CTk):
 
         configure_theme()
 
-        # Configuração da janela
+        # Configuração da janela principal
         self.title(f"{APP_NAME} v{APP_VERSION}")
         self.geometry(WINDOW_SIZE)
         self.minsize(1100, 700)
@@ -61,10 +66,10 @@ class App(ctk.CTk):
         except Exception:
             pass
 
-        # Fila de tarefas assíncronas (GUI → asyncio)
+        # Fila de tarefas para callbacks GUI (thread-safe)
         self._task_queue: queue.Queue = queue.Queue()
 
-        # Inicia event loop asyncio em thread separada
+        # Inicia event loop asyncio em thread separada (daemon)
         self._loop = asyncio.new_event_loop()
         self._async_thread = threading.Thread(
             target=self._run_async_loop,
@@ -73,16 +78,16 @@ class App(ctk.CTk):
         )
         self._async_thread.start()
 
-        # Constrói a interface
+        # Constrói a interface gráfica
         self._build_ui()
 
-        # Inicia polling da fila de progresso
+        # Inicia polling da fila de callbacks GUI
         self._poll_gui_queue()
 
-        # Atualiza dropdowns ao iniciar
-        self.after(500, self.refresh_all_dropdowns)
+        # Atualiza dropdowns após inicialização completa
+        self.after(800, self.refresh_all_dropdowns)
 
-        # Trata fechamento da janela
+        # Protocolo de fechamento da janela
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ==============================================================
@@ -90,23 +95,23 @@ class App(ctk.CTk):
     # ==============================================================
 
     def _build_ui(self):
-        """Constrói a barra lateral de navegação e o TabView principal."""
+        """Constrói a barra lateral de navegação e as abas de conteúdo."""
 
         # Container principal
         main = ctk.CTkFrame(self, fg_color=COLORS["bg_primary"])
         main.pack(fill="both", expand=True)
 
-        # ── Sidebar de navegação ──────────────────────────────────
+        # ── Sidebar de navegação ──────────────────────────────────────
         sidebar = ctk.CTkFrame(
             main,
-            width=200,
+            width=210,
             fg_color=COLORS["bg_secondary"],
             corner_radius=0,
         )
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
 
-        # Logo / branding
+        # Logo / Branding
         brand = ctk.CTkFrame(sidebar, fg_color="transparent", height=80)
         brand.pack(fill="x", pady=(0, 10))
         brand.pack_propagate(False)
@@ -132,21 +137,21 @@ class App(ctk.CTk):
             text_color=COLORS["accent_blue"],
         ).pack(anchor="w")
 
-        # Divisória
+        # Divisória visual
         ctk.CTkFrame(sidebar, height=1, fg_color=COLORS["bg_border"]).pack(
             fill="x", padx=12
         )
 
-        # Abas de navegação (botões na sidebar)
+        # Botões de navegação da sidebar
         self._nav_buttons: Dict[str, ctk.CTkButton] = {}
         self._current_tab = "dashboard"
 
         nav_items = [
-            ("dashboard",  "📊", "Dashboard"),
-            ("accounts",   "👤", "Contas"),
-            ("config",     "⚙️",  "Configurações"),
-            ("history",    "📋", "Histórico"),
-            ("advanced",   "🔧", "Avançado"),
+            ("dashboard", "📊", "Dashboard"),
+            ("accounts",  "👤", "Contas"),
+            ("config",    "⚙️",  "Configurações"),
+            ("history",   "📋", "Histórico"),
+            ("advanced",  "🔧", "Avançado"),
         ]
 
         nav_frame = ctk.CTkFrame(sidebar, fg_color="transparent")
@@ -176,16 +181,16 @@ class App(ctk.CTk):
             text_color=COLORS["text_muted"],
         ).pack(side="bottom", pady=12)
 
-        # ── Área de conteúdo (abas) ───────────────────────────────
+        # ── Área de conteúdo (abas) ───────────────────────────────────
         content = ctk.CTkFrame(main, fg_color=COLORS["bg_primary"])
         content.pack(side="left", fill="both", expand=True)
 
-        # Cria todas as abas (somente dashboard visível inicialmente)
+        # Cria todas as abas (apenas dashboard visível inicialmente)
         self.tab_dashboard = DashboardTab(content, app=self)
-        self.tab_accounts = AccountsTab(content, app=self)
-        self.tab_config = ConfigTab(content, app=self)
-        self.tab_history = HistoryTab(content, app=self)
-        self.tab_advanced = AdvancedTab(content, app=self)
+        self.tab_accounts  = AccountsTab(content, app=self)
+        self.tab_config    = ConfigTab(content, app=self)
+        self.tab_history   = HistoryTab(content, app=self)
+        self.tab_advanced  = AdvancedTab(content, app=self)
 
         self._tab_frames = {
             "dashboard": self.tab_dashboard,
@@ -201,7 +206,7 @@ class App(ctk.CTk):
         self.tab_dashboard.place(relx=0, rely=0, relwidth=1, relheight=1)
 
     def _navigate(self, tab_key: str):
-        """Navega para uma aba específica."""
+        """Navega para uma aba específica com refresh automático."""
         if tab_key == self._current_tab:
             return
 
@@ -212,7 +217,7 @@ class App(ctk.CTk):
         # Mostra a aba selecionada
         self._tab_frames[tab_key].place(relx=0, rely=0, relwidth=1, relheight=1)
 
-        # Atualiza estilo dos botões
+        # Atualiza estilo dos botões de navegação
         for key, btn in self._nav_buttons.items():
             btn.configure(
                 fg_color=COLORS["accent_blue"] if key == tab_key else "transparent"
@@ -227,6 +232,8 @@ class App(ctk.CTk):
             self.tab_accounts.refresh()
         elif tab_key == "config":
             self.tab_config.refresh_job_list()
+        elif tab_key == "dashboard":
+            self.refresh_all_dropdowns()
 
     # ==============================================================
     # BRIDGE GUI ↔ ASYNCIO
@@ -248,11 +255,15 @@ class App(ctk.CTk):
         """
         Verifica periodicamente a fila de callbacks da GUI.
         Chamado a cada 50ms pela thread principal (Tkinter).
+        Processa todos os callbacks pendentes de uma vez.
         """
         try:
             while True:
                 callback = self._task_queue.get_nowait()
-                callback()
+                try:
+                    callback()
+                except Exception as e:
+                    logger.error(f"Erro em callback GUI: {e}")
         except queue.Empty:
             pass
         finally:
@@ -294,8 +305,8 @@ class App(ctk.CTk):
             if not success:
                 self.call_in_gui_thread(
                     lambda: self.show_error(
-                        "Não foi possível iniciar o job. "
-                        "Verifique se a conta está online."
+                        "Não foi possível iniciar o job.\n"
+                        "Verifique se a conta está online e o job existe."
                     )
                 )
                 self.call_in_gui_thread(
@@ -323,32 +334,56 @@ class App(ctk.CTk):
         self.call_in_gui_thread(self.tab_accounts.refresh)
 
     def refresh_all_dropdowns(self):
-        """Atualiza todos os dropdowns de jobs e contas na GUI."""
-        self.tab_dashboard.refresh_jobs()
-        self.tab_dashboard.refresh_accounts()
+        """
+        Atualiza TODOS os dropdowns e listas em toda a aplicação.
+
+        CORRIGIDO: agora atualiza também ConfigTab e HistoryTab,
+        não apenas o Dashboard.
+        """
+        try:
+            self.tab_dashboard.refresh_jobs()
+        except Exception as e:
+            logger.debug(f"refresh_jobs: {e}")
+
+        try:
+            self.tab_dashboard.refresh_accounts()
+        except Exception as e:
+            logger.debug(f"refresh_accounts: {e}")
+
+        # Atualiza lista de jobs na aba de configuração
+        try:
+            self.tab_config.refresh_job_list()
+        except Exception as e:
+            logger.debug(f"tab_config.refresh_job_list: {e}")
+
+        # Atualiza histórico (lista de jobs com status atualizado)
+        try:
+            self.tab_history.refresh()
+        except Exception as e:
+            logger.debug(f"tab_history.refresh: {e}")
 
     # ==============================================================
     # NOTIFICAÇÕES
     # ==============================================================
 
     def show_error(self, message: str):
-        """Exibe um diálogo de erro."""
-        messagebox.showerror("Erro", message, parent=self)
+        """Exibe um diálogo de erro (thread-safe via after)."""
+        self.after(0, lambda: messagebox.showerror("Erro", message, parent=self))
 
     def show_info(self, message: str):
-        """Exibe um diálogo informativo."""
-        messagebox.showinfo("Sucesso", message, parent=self)
+        """Exibe um diálogo informativo (thread-safe via after)."""
+        self.after(0, lambda: messagebox.showinfo("Sucesso", message, parent=self))
 
     def show_warning(self, message: str):
-        """Exibe um diálogo de aviso."""
-        messagebox.showwarning("Aviso", message, parent=self)
+        """Exibe um diálogo de aviso (thread-safe via after)."""
+        self.after(0, lambda: messagebox.showwarning("Aviso", message, parent=self))
 
     # ==============================================================
     # FECHAMENTO
     # ==============================================================
 
     def _on_close(self):
-        """Encerra a aplicação com limpeza."""
+        """Encerra a aplicação com limpeza de resources assíncronos."""
         async def _cleanup():
             try:
                 from core.cloner import get_cloner_engine
@@ -367,7 +402,7 @@ class App(ctk.CTk):
 
         self.run_async(_cleanup())
 
-        # Aguarda limpeza
+        # Aguarda um segundo para a limpeza e fecha forçado
         self.after(1000, self._force_close)
 
     def _force_close(self):

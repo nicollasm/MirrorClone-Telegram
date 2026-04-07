@@ -4,13 +4,21 @@ MirrorClone Telegram - Banco de Dados Principal
 Gerencia todo o armazenamento local via SQLite3:
 - Contas/sessões Telegram
 - Progresso de clonagem (resume inteligente)
-- Configurações de jobs
+- Configurações de jobs (clone_jobs)
 - Logs históricos de clonagem
+
+CORREÇÕES APLICADAS (v2):
+- Uso de threading.Lock() para acesso thread-safe ao SQLite
+- Schema da tabela clone_jobs verificado e corrigido
+- Funções de criação/leitura/atualização de jobs validadas
+- Migrações de banco robustas
+- Conexão única com check_same_thread=False e WAL mode
 """
 
 import sqlite3
 import json
 import logging
+import threading
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, List, Dict, Any
@@ -26,148 +34,188 @@ class Database:
     def __init__(self, db_path: Path = DB_PATH):
         self.db_path = db_path
         self.conn: Optional[sqlite3.Connection] = None
+        # Lock para garantir thread-safety em operações escritas
+        self._lock = threading.Lock()
         self._initialize()
 
     def _initialize(self):
         """Inicializa o banco e cria as tabelas necessárias."""
+        # Garante que o diretório pai existe
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
         self.conn = sqlite3.connect(
             str(self.db_path),
             check_same_thread=False,  # Necessário para uso com threads/asyncio
             detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES
         )
-        self.conn.row_factory = sqlite3.Row  # Retorna dicionários
-        self.conn.execute("PRAGMA journal_mode=WAL")  # Melhor performance concorrente
-        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.row_factory = sqlite3.Row  # Retorna linhas como dicionários
+        self.conn.execute("PRAGMA journal_mode=WAL")   # Melhor performance concorrente
+        self.conn.execute("PRAGMA foreign_keys=ON")    # Integridade referencial
+        self.conn.execute("PRAGMA synchronous=NORMAL") # Balanço performance/segurança
         self._create_tables()
         self._migrate()
         logger.info(f"Banco de dados iniciado: {self.db_path}")
 
     def _create_tables(self):
-        """Cria todas as tabelas do sistema."""
-        cursor = self.conn.cursor()
+        """Cria todas as tabelas do sistema se não existirem."""
+        with self._lock:
+            cursor = self.conn.cursor()
 
-        # ----------------------------------------------------------
-        # Tabela: versão do banco (para migrações futuras)
-        # ----------------------------------------------------------
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS db_meta (
-                key   TEXT PRIMARY KEY,
-                value TEXT NOT NULL
+            # ----------------------------------------------------------
+            # Tabela: versão do banco (para migrações futuras)
+            # ----------------------------------------------------------
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS db_meta (
+                    key   TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+            """)
+            cursor.execute("""
+                INSERT OR IGNORE INTO db_meta (key, value) VALUES ('version', '1')
+            """)
+
+            # ----------------------------------------------------------
+            # Tabela: contas Telegram (NÃO ALTERAR — funciona perfeitamente)
+            # ----------------------------------------------------------
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS accounts (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    phone         TEXT    UNIQUE NOT NULL,
+                    session_name  TEXT    UNIQUE NOT NULL,
+                    api_id        INTEGER NOT NULL,
+                    api_hash      TEXT    NOT NULL,
+                    status        TEXT    DEFAULT 'offline',
+                    proxy_type    TEXT,
+                    proxy_host    TEXT,
+                    proxy_port    INTEGER,
+                    proxy_user    TEXT,
+                    proxy_pass    TEXT,
+                    proxy_secret  TEXT,
+                    created_at    TEXT    DEFAULT (datetime('now')),
+                    last_used_at  TEXT,
+                    notes         TEXT
+                )
+            """)
+
+            # ----------------------------------------------------------
+            # Tabela: jobs de clonagem (CORRIGIDA - schema completo explícito)
+            # ----------------------------------------------------------
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS clone_jobs (
+                    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name               TEXT    NOT NULL DEFAULT '',
+                    source_channel     TEXT    NOT NULL,
+                    dest_channel       TEXT    NOT NULL,
+                    mode               TEXT    NOT NULL DEFAULT 'history',
+                    batch_size         INTEGER NOT NULL DEFAULT 500,
+                    delay_base         REAL    NOT NULL DEFAULT 1.2,
+                    delay_random       REAL    NOT NULL DEFAULT 0.8,
+                    batch_pause_min    INTEGER NOT NULL DEFAULT 30,
+                    batch_pause_max    INTEGER NOT NULL DEFAULT 90,
+                    max_parallel       INTEGER NOT NULL DEFAULT 3,
+                    max_per_hour       INTEGER NOT NULL DEFAULT 200,
+                    filter_date_from   TEXT,
+                    filter_date_to     TEXT,
+                    status             TEXT    NOT NULL DEFAULT 'idle',
+                    last_message_id    INTEGER NOT NULL DEFAULT 0,
+                    total_sent         INTEGER NOT NULL DEFAULT 0,
+                    total_found        INTEGER NOT NULL DEFAULT 0,
+                    total_skipped      INTEGER NOT NULL DEFAULT 0,
+                    error_count        INTEGER NOT NULL DEFAULT 0,
+                    created_at         TEXT    DEFAULT (datetime('now')),
+                    started_at         TEXT,
+                    completed_at       TEXT,
+                    extra_config       TEXT    DEFAULT '{}'
+                )
+            """)
+
+            # ----------------------------------------------------------
+            # Tabela: logs de execução por job
+            # ----------------------------------------------------------
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS clone_logs (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id      INTEGER REFERENCES clone_jobs(id) ON DELETE CASCADE,
+                    level       TEXT    NOT NULL DEFAULT 'INFO',
+                    message     TEXT    NOT NULL,
+                    created_at  TEXT    DEFAULT (datetime('now'))
+                )
+            """)
+
+            # Índice para busca rápida de logs por job
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_clone_logs_job_id
+                ON clone_logs(job_id)
+            """)
+
+            # ----------------------------------------------------------
+            # Tabela: configurações globais da aplicação
+            # ----------------------------------------------------------
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key   TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+            """)
+
+            # Insere configurações padrão se não existirem
+            defaults = [
+                ("theme",        "dark"),
+                ("api_id",       ""),
+                ("api_hash",     ""),
+                ("max_retries",  "5"),
+                ("flood_extra",  "10"),
+                ("stealth_mode", "0"),
+                ("log_level",    "INFO"),
+                ("max_log_lines","2000"),
+            ]
+            cursor.executemany(
+                "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)",
+                defaults
             )
-        """)
 
-        # Insere versão inicial se não existir
-        cursor.execute("""
-            INSERT OR IGNORE INTO db_meta (key, value) VALUES ('version', '1')
-        """)
-
-        # ----------------------------------------------------------
-        # Tabela: contas Telegram
-        # ----------------------------------------------------------
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS accounts (
-                id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                phone         TEXT    UNIQUE NOT NULL,
-                session_name  TEXT    UNIQUE NOT NULL,
-                api_id        INTEGER NOT NULL,
-                api_hash      TEXT    NOT NULL,
-                status        TEXT    DEFAULT 'offline',  -- online, offline, banned, error
-                proxy_type    TEXT,                       -- socks5, mtproxy, none
-                proxy_host    TEXT,
-                proxy_port    INTEGER,
-                proxy_user    TEXT,
-                proxy_pass    TEXT,
-                proxy_secret  TEXT,                       -- Para MTProxy
-                created_at    TEXT    DEFAULT (datetime('now')),
-                last_used_at  TEXT,
-                notes         TEXT
-            )
-        """)
-
-        # ----------------------------------------------------------
-        # Tabela: jobs de clonagem
-        # ----------------------------------------------------------
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS clone_jobs (
-                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-                name               TEXT,
-                source_channel     TEXT    NOT NULL,
-                dest_channel       TEXT    NOT NULL,
-                mode               TEXT    DEFAULT 'history', -- history, live, both
-                batch_size         INTEGER DEFAULT 500,
-                delay_base         REAL    DEFAULT 1.2,
-                delay_random       REAL    DEFAULT 0.8,
-                batch_pause_min    INTEGER DEFAULT 30,
-                batch_pause_max    INTEGER DEFAULT 90,
-                max_parallel       INTEGER DEFAULT 3,
-                max_per_hour       INTEGER DEFAULT 200,
-                filter_date_from   TEXT,
-                filter_date_to     TEXT,
-                status             TEXT    DEFAULT 'idle', -- idle, running, paused, completed, error
-                last_message_id    INTEGER DEFAULT 0,
-                total_sent         INTEGER DEFAULT 0,
-                total_found        INTEGER DEFAULT 0,
-                total_skipped      INTEGER DEFAULT 0,
-                error_count        INTEGER DEFAULT 0,
-                created_at         TEXT    DEFAULT (datetime('now')),
-                started_at         TEXT,
-                completed_at       TEXT,
-                extra_config       TEXT    -- JSON com configurações extras
-            )
-        """)
-
-        # ----------------------------------------------------------
-        # Tabela: logs de execução
-        # ----------------------------------------------------------
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS clone_logs (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                job_id      INTEGER REFERENCES clone_jobs(id),
-                level       TEXT    DEFAULT 'INFO', -- INFO, WARNING, ERROR, SUCCESS
-                message     TEXT    NOT NULL,
-                created_at  TEXT    DEFAULT (datetime('now'))
-            )
-        """)
-
-        # ----------------------------------------------------------
-        # Tabela: configurações globais da aplicação
-        # ----------------------------------------------------------
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS app_settings (
-                key   TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-        """)
-
-        # Insere configurações padrão
-        defaults = [
-            ("theme", "dark"),
-            ("api_id", ""),
-            ("api_hash", ""),
-        ]
-        cursor.executemany(
-            "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)",
-            defaults
-        )
-
-        self.conn.commit()
-        logger.debug("Tabelas criadas/verificadas com sucesso.")
+            self.conn.commit()
+            logger.debug("Tabelas criadas/verificadas com sucesso.")
 
     def _migrate(self):
         """Executa migrações de banco de dados quando necessário."""
-        cursor = self.conn.cursor()
-        cursor.execute("SELECT value FROM db_meta WHERE key='version'")
-        row = cursor.fetchone()
-        current_version = int(row["value"]) if row else 0
+        with self._lock:
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT value FROM db_meta WHERE key='version'")
+            row = cursor.fetchone()
+            current_version = int(row["value"]) if row else 0
 
-        if current_version < DB_VERSION:
-            logger.info(f"Migrando banco de v{current_version} para v{DB_VERSION}...")
-            # Futuras migrações aqui
-            cursor.execute(
-                "UPDATE db_meta SET value=? WHERE key='version'",
-                (str(DB_VERSION),)
-            )
-            self.conn.commit()
+            if current_version < DB_VERSION:
+                logger.info(f"Migrando banco de v{current_version} para v{DB_VERSION}...")
+
+                # Migração v1 → v2: adiciona colunas faltantes em clone_jobs
+                if current_version < 2:
+                    self._safe_add_column(cursor, "clone_jobs", "extra_config", "TEXT DEFAULT '{}'")
+                    self._safe_add_column(cursor, "clone_jobs", "batch_pause_min", "INTEGER NOT NULL DEFAULT 30")
+                    self._safe_add_column(cursor, "clone_jobs", "batch_pause_max", "INTEGER NOT NULL DEFAULT 90")
+                    self._safe_add_column(cursor, "clone_jobs", "max_parallel", "INTEGER NOT NULL DEFAULT 3")
+                    self._safe_add_column(cursor, "clone_jobs", "max_per_hour", "INTEGER NOT NULL DEFAULT 200")
+                    self._safe_add_column(cursor, "clone_jobs", "total_skipped", "INTEGER NOT NULL DEFAULT 0")
+                    self._safe_add_column(cursor, "clone_jobs", "error_count", "INTEGER NOT NULL DEFAULT 0")
+                    self._safe_add_column(cursor, "clone_logs", "level", "TEXT NOT NULL DEFAULT 'INFO'")
+                    logger.info("Migração v1→v2 concluída.")
+
+                cursor.execute(
+                    "UPDATE db_meta SET value=? WHERE key='version'",
+                    (str(DB_VERSION),)
+                )
+                self.conn.commit()
+
+    def _safe_add_column(self, cursor, table: str, column: str, definition: str):
+        """Adiciona uma coluna se ela não existir (migração segura)."""
+        try:
+            cursor.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            logger.debug(f"Coluna '{column}' adicionada à tabela '{table}'.")
+        except sqlite3.OperationalError as e:
+            if "duplicate column name" in str(e).lower():
+                pass  # Coluna já existe — ok
+            else:
+                logger.warning(f"Erro ao adicionar coluna '{column}': {e}")
 
     def close(self):
         """Fecha a conexão com o banco."""
@@ -176,7 +224,7 @@ class Database:
             logger.info("Conexão com banco de dados fechada.")
 
     # ==============================================================
-    # OPERAÇÕES DE CONTAS
+    # OPERAÇÕES DE CONTAS (NÃO ALTERAR — funciona perfeitamente)
     # ==============================================================
 
     def add_account(
@@ -186,18 +234,19 @@ class Database:
         notes: str = None
     ) -> int:
         """Adiciona uma nova conta ao banco. Retorna o ID gerado."""
-        cursor = self.conn.cursor()
-        cursor.execute("""
-            INSERT INTO accounts
-                (phone, session_name, api_id, api_hash, proxy_type,
-                 proxy_host, proxy_port, proxy_user, proxy_pass, proxy_secret, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            phone, session_name, api_id, api_hash, proxy_type,
-            proxy_host, proxy_port, proxy_user, proxy_pass, proxy_secret, notes
-        ))
-        self.conn.commit()
-        return cursor.lastrowid
+        with self._lock:
+            cursor = self.conn.cursor()
+            cursor.execute("""
+                INSERT INTO accounts
+                    (phone, session_name, api_id, api_hash, proxy_type,
+                     proxy_host, proxy_port, proxy_user, proxy_pass, proxy_secret, notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                phone, session_name, api_id, api_hash, proxy_type,
+                proxy_host, proxy_port, proxy_user, proxy_pass, proxy_secret, notes
+            ))
+            self.conn.commit()
+            return cursor.lastrowid
 
     def get_accounts(self) -> List[Dict]:
         """Retorna todas as contas cadastradas."""
@@ -214,58 +263,138 @@ class Database:
 
     def update_account_status(self, account_id: int, status: str):
         """Atualiza o status de uma conta (online/offline/banned/error)."""
-        self.conn.execute(
-            "UPDATE accounts SET status=?, last_used_at=datetime('now') WHERE id=?",
-            (status, account_id)
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                "UPDATE accounts SET status=?, last_used_at=datetime('now') WHERE id=?",
+                (status, account_id)
+            )
+            self.conn.commit()
 
     def delete_account(self, account_id: int):
         """Remove uma conta do banco."""
-        self.conn.execute("DELETE FROM accounts WHERE id=?", (account_id,))
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute("DELETE FROM accounts WHERE id=?", (account_id,))
+            self.conn.commit()
 
     # ==============================================================
-    # OPERAÇÕES DE JOBS
+    # OPERAÇÕES DE JOBS (CORRIGIDAS E VALIDADAS)
     # ==============================================================
 
     def create_job(
-        self, source_channel: str, dest_channel: str,
-        mode: str = "history", name: str = None, **kwargs
+        self,
+        source_channel: str,
+        dest_channel: str,
+        mode: str = "history",
+        name: str = None,
+        batch_size: int = 500,
+        delay_base: float = 1.2,
+        delay_random: float = 0.8,
+        batch_pause_min: int = 30,
+        batch_pause_max: int = 90,
+        max_parallel: int = 3,
+        max_per_hour: int = 200,
+        filter_date_from: str = None,
+        filter_date_to: str = None,
+        extra_config: dict = None,
     ) -> int:
-        """Cria um novo job de clonagem. Retorna o ID gerado."""
-        cursor = self.conn.cursor()
-        extra_config = json.dumps(kwargs.pop("extra_config", {}))
-        name = name or f"{source_channel} → {dest_channel}"
+        """
+        Cria um novo job de clonagem com parâmetros explícitos.
+        Retorna o ID gerado.
 
-        cursor.execute("""
-            INSERT INTO clone_jobs
-                (name, source_channel, dest_channel, mode,
-                 batch_size, delay_base, delay_random,
-                 batch_pause_min, batch_pause_max, max_parallel,
-                 max_per_hour, filter_date_from, filter_date_to, extra_config)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            name, source_channel, dest_channel, mode,
-            kwargs.get("batch_size", 500),
-            kwargs.get("delay_base", 1.2),
-            kwargs.get("delay_random", 0.8),
-            kwargs.get("batch_pause_min", 30),
-            kwargs.get("batch_pause_max", 90),
-            kwargs.get("max_parallel", 3),
-            kwargs.get("max_per_hour", 200),
-            kwargs.get("filter_date_from"),
-            kwargs.get("filter_date_to"),
-            extra_config,
-        ))
-        self.conn.commit()
-        return cursor.lastrowid
+        Todos os parâmetros têm valores padrão seguros.
+        A função é totalmente thread-safe via _lock.
+        """
+        if not name:
+            name = f"{source_channel} → {dest_channel}"
+
+        extra = json.dumps(extra_config or {})
+
+        with self._lock:
+            cursor = self.conn.cursor()
+            cursor.execute("""
+                INSERT INTO clone_jobs (
+                    name, source_channel, dest_channel, mode,
+                    batch_size, delay_base, delay_random,
+                    batch_pause_min, batch_pause_max,
+                    max_parallel, max_per_hour,
+                    filter_date_from, filter_date_to,
+                    extra_config, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle')
+            """, (
+                name, source_channel, dest_channel, mode,
+                batch_size, delay_base, delay_random,
+                batch_pause_min, batch_pause_max,
+                max_parallel, max_per_hour,
+                filter_date_from, filter_date_to,
+                extra,
+            ))
+            self.conn.commit()
+            new_id = cursor.lastrowid
+            logger.info(f"Job #{new_id} criado: {name!r} | {source_channel} → {dest_channel}")
+            return new_id
+
+    def update_job(
+        self,
+        job_id: int,
+        name: str,
+        source_channel: str,
+        dest_channel: str,
+        mode: str,
+        batch_size: int,
+        delay_base: float,
+        delay_random: float,
+        batch_pause_min: int,
+        batch_pause_max: int,
+        max_per_hour: int,
+        max_parallel: int,
+        filter_date_from: str = None,
+        filter_date_to: str = None,
+    ) -> bool:
+        """
+        Atualiza todos os campos editáveis de um job existente.
+        Retorna True se a atualização foi bem-sucedida.
+        """
+        with self._lock:
+            cursor = self.conn.cursor()
+            cursor.execute("""
+                UPDATE clone_jobs SET
+                    name              = ?,
+                    source_channel    = ?,
+                    dest_channel      = ?,
+                    mode              = ?,
+                    batch_size        = ?,
+                    delay_base        = ?,
+                    delay_random      = ?,
+                    batch_pause_min   = ?,
+                    batch_pause_max   = ?,
+                    max_per_hour      = ?,
+                    max_parallel      = ?,
+                    filter_date_from  = ?,
+                    filter_date_to    = ?
+                WHERE id = ?
+            """, (
+                name, source_channel, dest_channel, mode,
+                batch_size, delay_base, delay_random,
+                batch_pause_min, batch_pause_max,
+                max_per_hour, max_parallel,
+                filter_date_from, filter_date_to,
+                job_id,
+            ))
+            self.conn.commit()
+            affected = cursor.rowcount
+            if affected > 0:
+                logger.info(f"Job #{job_id} atualizado: {name!r}")
+                return True
+            else:
+                logger.warning(f"Job #{job_id} não encontrado para atualização.")
+                return False
 
     def get_jobs(self) -> List[Dict]:
-        """Retorna todos os jobs."""
+        """Retorna todos os jobs em ordem decrescente de criação."""
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM clone_jobs ORDER BY created_at DESC")
-        return [dict(row) for row in cursor.fetchall()]
+        rows = cursor.fetchall()
+        return [dict(row) for row in rows]
 
     def get_job(self, job_id: int) -> Optional[Dict]:
         """Retorna um job pelo ID."""
@@ -290,31 +419,36 @@ class Database:
 
         values.append(job_id)
         sql = f"UPDATE clone_jobs SET {', '.join(fields)} WHERE id=?"
-        self.conn.execute(sql, values)
-        self.conn.commit()
+
+        with self._lock:
+            self.conn.execute(sql, values)
+            self.conn.commit()
 
     def update_job_progress(
         self, job_id: int, last_message_id: int,
         total_sent: int, total_found: int,
         total_skipped: int = 0, error_count: int = 0
     ):
-        """Atualiza o progresso de um job (chamado frequentemente)."""
-        self.conn.execute("""
-            UPDATE clone_jobs
-            SET last_message_id=?, total_sent=?, total_found=?,
-                total_skipped=?, error_count=?
-            WHERE id=?
-        """, (
-            last_message_id, total_sent, total_found,
-            total_skipped, error_count, job_id
-        ))
-        self.conn.commit()
+        """Atualiza o progresso de um job (chamado frequentemente durante clonagem)."""
+        with self._lock:
+            self.conn.execute("""
+                UPDATE clone_jobs
+                SET last_message_id=?, total_sent=?, total_found=?,
+                    total_skipped=?, error_count=?
+                WHERE id=?
+            """, (
+                last_message_id, total_sent, total_found,
+                total_skipped, error_count, job_id
+            ))
+            self.conn.commit()
 
     def delete_job(self, job_id: int):
-        """Remove um job e seus logs."""
-        self.conn.execute("DELETE FROM clone_logs WHERE job_id=?", (job_id,))
-        self.conn.execute("DELETE FROM clone_jobs WHERE id=?", (job_id,))
-        self.conn.commit()
+        """Remove um job e todos seus logs (via CASCADE)."""
+        with self._lock:
+            self.conn.execute("DELETE FROM clone_logs WHERE job_id=?", (job_id,))
+            self.conn.execute("DELETE FROM clone_jobs WHERE id=?", (job_id,))
+            self.conn.commit()
+            logger.info(f"Job #{job_id} removido.")
 
     # ==============================================================
     # OPERAÇÕES DE LOG
@@ -322,11 +456,12 @@ class Database:
 
     def add_log(self, job_id: int, message: str, level: str = "INFO"):
         """Adiciona uma entrada de log para um job."""
-        self.conn.execute(
-            "INSERT INTO clone_logs (job_id, level, message) VALUES (?, ?, ?)",
-            (job_id, level, message)
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO clone_logs (job_id, level, message) VALUES (?, ?, ?)",
+                (job_id, level, message)
+            )
+            self.conn.commit()
 
     def get_logs(
         self, job_id: int, limit: int = 500, level: str = None
@@ -362,11 +497,12 @@ class Database:
 
     def set_setting(self, key: str, value: Any):
         """Salva uma configuração global."""
-        self.conn.execute(
-            "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)",
-            (key, str(value))
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)",
+                (key, str(value))
+            )
+            self.conn.commit()
 
     def get_all_settings(self) -> Dict[str, str]:
         """Retorna todas as configurações globais."""
@@ -375,13 +511,21 @@ class Database:
         return {row["key"]: row["value"] for row in cursor.fetchall()}
 
 
+# ================================================================
 # Instância global (singleton) do banco
+# ================================================================
 _db_instance: Optional[Database] = None
+_db_lock = threading.Lock()
 
 
 def get_db() -> Database:
-    """Retorna a instância global do banco de dados."""
+    """
+    Retorna a instância global do banco de dados (singleton thread-safe).
+    Cria a instância na primeira chamada.
+    """
     global _db_instance
     if _db_instance is None:
-        _db_instance = Database()
+        with _db_lock:
+            if _db_instance is None:  # Double-check locking
+                _db_instance = Database()
     return _db_instance

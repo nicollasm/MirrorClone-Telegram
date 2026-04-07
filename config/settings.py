@@ -65,7 +65,7 @@ LOG_MAX_LINES = 2000              # Máximo de linhas no log da GUI
 # ================================================================
 # BANCO DE DADOS
 # ================================================================
-DB_VERSION = 1
+DB_VERSION = 2   # Incrementado para garantir migração se necessário
 
 # ================================================================
 # TIPOS DE MÍDIA ACEITOS
