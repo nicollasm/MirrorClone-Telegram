@@ -168,7 +168,7 @@ class HistoryTab(ctk.CTkFrame):
 
         item = ctk.CTkFrame(
             self._job_list,
-            fg_color=COLORS["accent_blue"] + "33" if is_selected else COLORS["bg_tertiary"],
+            fg_color=COLORS["bg_hover"] if is_selected else COLORS["bg_tertiary"],
             corner_radius=8,
             border_width=1,
             border_color=COLORS["accent_blue"] if is_selected else COLORS["bg_border"],

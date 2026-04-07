@@ -197,9 +197,13 @@ class Tooltip:
         self._tip_window: Optional[tk.Toplevel] = None
         self._job_id: Optional[str] = None
 
-        widget.bind("<Enter>", self._schedule_show)
-        widget.bind("<Leave>", self._hide)
-        widget.bind("<ButtonPress>", self._hide)
+        # Alguns widgets CTk (ex: CTkSegmentedButton) não implementam .bind()
+        try:
+            widget.bind("<Enter>", self._schedule_show)
+            widget.bind("<Leave>", self._hide)
+            widget.bind("<ButtonPress>", self._hide)
+        except NotImplementedError:
+            pass  # Widget não suporta eventos de mouse — tooltip ignorado
 
     def _schedule_show(self, event=None):
         self._job_id = self.widget.after(self.delay, self._show)
