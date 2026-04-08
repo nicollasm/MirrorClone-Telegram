@@ -411,12 +411,30 @@ class ConfigTab(ctk.CTkFrame):
             return
 
         for job in jobs:
-            self._add_job_item(job)
+            try:
+                self._add_job_item(job)
+            except Exception:
+                # Não deixa um job corrompido quebrar a lista inteira.
+                ctk.CTkLabel(
+                    self._job_list_frame,
+                    text=f"⚠️ Job inválido detectado (ID: {job.get('id', '?')})",
+                    font=FONT_SMALL,
+                    text_color=COLORS["accent_yellow"],
+                    anchor="w",
+                ).pack(fill="x", padx=8, pady=3)
         self.update_idletasks()
 
     def _add_job_item(self, job: Dict):
         """Adiciona um item de job na lista esquerda com highlight se selecionado."""
-        is_active = job["id"] == self._editing_job_id
+        job_id = int(job.get("id", 0) or 0)
+        is_active = job_id == self._editing_job_id
+        job_name = (job.get("name") or "").strip()
+        if not job_name:
+            src = job.get("source_channel", "") or ""
+            dst = job.get("dest_channel", "") or ""
+            job_name = f"{src} → {dst}".strip(" →")
+        status = (job.get("status") or "idle").strip()
+        mode = (job.get("mode") or "history").strip()
 
         item = ctk.CTkFrame(
             self._job_list_frame,
@@ -428,7 +446,7 @@ class ConfigTab(ctk.CTkFrame):
 
         ctk.CTkLabel(
             item,
-            text=f"#{job['id']} {(job.get('name') or '')[:25]}",
+            text=f"#{job_id} {job_name[:25]}",
             font=("Inter", 11, "bold"),
             text_color=COLORS["text_primary"] if is_active else COLORS["text_secondary"],
             anchor="w",
@@ -438,10 +456,10 @@ class ConfigTab(ctk.CTkFrame):
             "idle": "⏸", "running": "▶", "completed": "✔",
             "error": "✖", "paused": "⏸"
         }
-        status_icon = status_map.get(job["status"], "?")
+        status_icon = status_map.get(status, "?")
         ctk.CTkLabel(
             item,
-            text=f"{status_icon} {job['status']} · {job['mode']}",
+            text=f"{status_icon} {status} · {mode}",
             font=FONT_SMALL,
             text_color=COLORS["text_muted"] if not is_active else COLORS["text_primary"],
         ).pack(anchor="w", padx=10, pady=(0, 6))

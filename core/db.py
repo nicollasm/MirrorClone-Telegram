@@ -54,6 +54,7 @@ class Database:
         self.conn.execute("PRAGMA synchronous=NORMAL") # Balanço performance/segurança
         self._create_tables()
         self._migrate()
+        self._ensure_clone_jobs_schema()
         logger.info(f"Banco de dados iniciado: {self.db_path}")
 
     def _create_tables(self):
@@ -216,6 +217,58 @@ class Database:
                 pass  # Coluna já existe — ok
             else:
                 logger.warning(f"Erro ao adicionar coluna '{column}': {e}")
+
+    def _ensure_clone_jobs_schema(self):
+        """
+        Garante (sempre, independentemente da versão) que a tabela clone_jobs
+        possui todas as colunas mínimas exigidas pela GUI e pelo cloner.
+
+        Isso corrige bases antigas/parciais onde o botão "Salvar Job" parecia
+        não funcionar por falha de INSERT/UPDATE em colunas ausentes.
+        """
+        required_columns = {
+            "name": "TEXT NOT NULL DEFAULT ''",
+            "source_channel": "TEXT NOT NULL DEFAULT ''",
+            "dest_channel": "TEXT NOT NULL DEFAULT ''",
+            "mode": "TEXT NOT NULL DEFAULT 'history'",
+            "batch_size": "INTEGER NOT NULL DEFAULT 500",
+            "delay_base": "REAL NOT NULL DEFAULT 1.2",
+            "delay_random": "REAL NOT NULL DEFAULT 0.8",
+            "batch_pause_min": "INTEGER NOT NULL DEFAULT 30",
+            "batch_pause_max": "INTEGER NOT NULL DEFAULT 90",
+            "max_parallel": "INTEGER NOT NULL DEFAULT 3",
+            "max_per_hour": "INTEGER NOT NULL DEFAULT 200",
+            "filter_date_from": "TEXT",
+            "filter_date_to": "TEXT",
+            "status": "TEXT NOT NULL DEFAULT 'idle'",
+            "last_message_id": "INTEGER NOT NULL DEFAULT 0",
+            "total_sent": "INTEGER NOT NULL DEFAULT 0",
+            "total_found": "INTEGER NOT NULL DEFAULT 0",
+            "total_skipped": "INTEGER NOT NULL DEFAULT 0",
+            "error_count": "INTEGER NOT NULL DEFAULT 0",
+            "created_at": "TEXT",
+            "started_at": "TEXT",
+            "completed_at": "TEXT",
+            "extra_config": "TEXT DEFAULT '{}'",
+        }
+
+        with self._lock:
+            cursor = self.conn.cursor()
+            cursor.execute("PRAGMA table_info(clone_jobs)")
+            existing = {row["name"] for row in cursor.fetchall()}
+
+            missing = [col for col in required_columns.keys() if col not in existing]
+            if not missing:
+                return
+
+            logger.warning(
+                "Schema de clone_jobs incompleto detectado. "
+                f"Aplicando auto-reparo em colunas: {missing}"
+            )
+            for col in missing:
+                self._safe_add_column(cursor, "clone_jobs", col, required_columns[col])
+            self.conn.commit()
+            logger.info("Auto-reparo de schema clone_jobs concluído com sucesso.")
 
     def close(self):
         """Fecha a conexão com o banco."""
@@ -465,9 +518,26 @@ class Database:
     def get_jobs(self) -> List[Dict]:
         """Retorna todos os jobs em ordem decrescente de criação."""
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM clone_jobs ORDER BY created_at DESC")
+        try:
+            cursor.execute("SELECT * FROM clone_jobs ORDER BY created_at DESC")
+        except sqlite3.OperationalError:
+            # Compatibilidade com bancos legados sem coluna created_at.
+            cursor.execute("SELECT * FROM clone_jobs ORDER BY id DESC")
         rows = cursor.fetchall()
-        return [dict(row) for row in rows]
+        jobs = [dict(row) for row in rows]
+
+        # Hardening: garante chaves mínimas para a GUI mesmo em bases antigas.
+        for job in jobs:
+            if "status" not in job or not job.get("status"):
+                job["status"] = "idle"
+            if "mode" not in job or not job.get("mode"):
+                job["mode"] = "history"
+            if "name" not in job or job.get("name") is None:
+                src = job.get("source_channel", "") or ""
+                dst = job.get("dest_channel", "") or ""
+                job["name"] = f"{src} → {dst}".strip(" →")
+
+        return jobs
 
     # Alias de compatibilidade solicitado pelo fluxo da GUI antiga.
     # Mantém nome mais semântico para camadas de apresentação.
