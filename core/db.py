@@ -333,6 +333,79 @@ class Database:
             logger.info(f"Job #{new_id} criado: {name!r} | {source_channel} → {dest_channel}")
             return new_id
 
+    def save_job(
+        self,
+        source_channel: str,
+        dest_channel: str,
+        mode: str = "history",
+        name: str = None,
+        batch_size: int = 500,
+        delay_base: float = 1.2,
+        delay_random: float = 0.8,
+        batch_pause_min: int = 30,
+        batch_pause_max: int = 90,
+        max_parallel: int = 3,
+        max_per_hour: int = 200,
+        filter_date_from: str = None,
+        filter_date_to: str = None,
+        extra_config: dict = None,
+        job_id: Optional[int] = None,
+    ) -> int:
+        """
+        API unificada para salvar jobs.
+
+        - Se job_id for informado e existir no banco, atualiza.
+        - Caso contrário, cria um novo job e retorna o novo ID.
+
+        Mantém retrocompatibilidade com a estrutura que já estava funcionando
+        nas interfaces existentes (create/update separados).
+        """
+        if job_id:
+            # Atualização de job existente
+            updated = self.update_job(
+                job_id=job_id,
+                name=name or f"{source_channel} → {dest_channel}",
+                source_channel=source_channel,
+                dest_channel=dest_channel,
+                mode=mode,
+                batch_size=batch_size,
+                delay_base=delay_base,
+                delay_random=delay_random,
+                batch_pause_min=batch_pause_min,
+                batch_pause_max=batch_pause_max,
+                max_per_hour=max_per_hour,
+                max_parallel=max_parallel,
+                filter_date_from=filter_date_from,
+                filter_date_to=filter_date_to,
+            )
+            if updated:
+                logger.info(f"Job #{job_id} atualizado via save_job().")
+                return int(job_id)
+
+            # Se não encontrou para atualizar, cai no create (estado limpo)
+            logger.warning(
+                f"save_job(): job_id #{job_id} não encontrado. "
+                f"Criando novo job."
+            )
+
+        # Criação de novo job
+        return self.create_job(
+            source_channel=source_channel,
+            dest_channel=dest_channel,
+            mode=mode,
+            name=name,
+            batch_size=batch_size,
+            delay_base=delay_base,
+            delay_random=delay_random,
+            batch_pause_min=batch_pause_min,
+            batch_pause_max=batch_pause_max,
+            max_parallel=max_parallel,
+            max_per_hour=max_per_hour,
+            filter_date_from=filter_date_from,
+            filter_date_to=filter_date_to,
+            extra_config=extra_config,
+        )
+
     def update_job(
         self,
         job_id: int,
@@ -396,6 +469,12 @@ class Database:
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
 
+    # Alias de compatibilidade solicitado pelo fluxo da GUI antiga.
+    # Mantém nome mais semântico para camadas de apresentação.
+    def load_jobs(self) -> List[Dict]:
+        """Alias para get_jobs()."""
+        return self.get_jobs()
+
     def get_job(self, job_id: int) -> Optional[Dict]:
         """Retorna um job pelo ID."""
         cursor = self.conn.cursor()
@@ -449,6 +528,11 @@ class Database:
             self.conn.execute("DELETE FROM clone_jobs WHERE id=?", (job_id,))
             self.conn.commit()
             logger.info(f"Job #{job_id} removido.")
+
+    # Alias explícito para clareza no fluxo de UI
+    def remove_job(self, job_id: int):
+        """Alias para delete_job()."""
+        return self.delete_job(job_id)
 
     # ==============================================================
     # OPERAÇÕES DE LOG

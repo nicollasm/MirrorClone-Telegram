@@ -27,8 +27,8 @@ if str(PROJECT_ROOT) not in sys.path:
 # ================================================================
 # Verifica versão do Python
 # ================================================================
-if sys.version_info < (3, 10):
-    print("❌ ERRO: MirrorClone Telegram requer Python 3.10 ou superior.")
+if sys.version_info < (3, 12):
+    print("❌ ERRO: MirrorClone Telegram requer Python 3.12 ou superior.")
     print(f"   Versão atual: {sys.version}")
     sys.exit(1)
 
@@ -55,12 +55,21 @@ def setup_logging() -> logging.Logger:
         datefmt="%Y-%m-%d %H:%M:%S"
     ))
 
-    # Handler de console – apenas INFO e acima
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(logging.INFO)
-    console_handler.setFormatter(logging.Formatter(
-        "[%(levelname)s] %(message)s"
-    ))
+    # Handler de console com Rich (fallback para StreamHandler puro se necessário)
+    try:
+        from rich.logging import RichHandler
+        console_handler = RichHandler(
+            show_path=False,
+            rich_tracebacks=True,
+            show_time=False,
+            level=logging.INFO
+        )
+    except Exception:
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setLevel(logging.INFO)
+        console_handler.setFormatter(logging.Formatter(
+            "[%(levelname)s] %(message)s"
+        ))
 
     # Silencia libs barulhentas
     logging.getLogger("telethon").setLevel(logging.WARNING)

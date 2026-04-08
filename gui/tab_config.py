@@ -21,6 +21,7 @@ CORREÇÕES APLICADAS (v2):
 import customtkinter as ctk
 from typing import Optional, Dict, Any
 
+from core.job_manager import get_job_manager
 from gui.components import (
     GlassCard, LabeledInput, PrimaryButton, DangerButton,
     SectionDivider, Tooltip,
@@ -41,6 +42,7 @@ class ConfigTab(ctk.CTkFrame):
         kwargs.setdefault("fg_color", COLORS["bg_primary"])
         super().__init__(parent, **kwargs)
         self.app = app
+        self._job_manager = get_job_manager()
         self._editing_job_id: Optional[int] = None  # None = novo job
         self._build_ui()
         # Carrega lista de jobs após construir a UI
@@ -388,8 +390,7 @@ class ConfigTab(ctk.CTkFrame):
             widget.destroy()
 
         try:
-            from core.db import get_db
-            jobs = get_db().get_jobs()
+            jobs = self._job_manager.load_jobs()
         except Exception as e:
             ctk.CTkLabel(
                 self._job_list_frame,
@@ -411,6 +412,7 @@ class ConfigTab(ctk.CTkFrame):
 
         for job in jobs:
             self._add_job_item(job)
+        self.update_idletasks()
 
     def _add_job_item(self, job: Dict):
         """Adiciona um item de job na lista esquerda com highlight se selecionado."""
@@ -570,50 +572,26 @@ class ConfigTab(ctk.CTkFrame):
         date_to   = self._date_to.get().strip()   or None
 
         try:
-            from core.db import get_db
-            db = get_db()
-
-            if self._editing_job_id is not None:
-                # ── ATUALIZAR job existente ──
-                success = db.update_job(
-                    job_id         = self._editing_job_id,
-                    name           = name,
-                    source_channel = source,
-                    dest_channel   = dest,
-                    mode           = mode,
-                    batch_size     = batch_size,
-                    delay_base     = delay_base,
-                    delay_random   = delay_rand,
-                    batch_pause_min= pause_min,
-                    batch_pause_max= pause_max,
-                    max_per_hour   = max_per_h,
-                    max_parallel   = max_par,
-                    filter_date_from=date_from,
-                    filter_date_to  =date_to,
-                )
-                if success:
-                    msg = f"✅ Job #{self._editing_job_id} atualizado!"
-                else:
-                    msg = f"⚠️ Job #{self._editing_job_id} não encontrado no banco."
-            else:
-                # ── CRIAR novo job ──
-                job_id = db.create_job(
-                    source_channel  = source,
-                    dest_channel    = dest,
-                    mode            = mode,
-                    name            = name,
-                    batch_size      = batch_size,
-                    delay_base      = delay_base,
-                    delay_random    = delay_rand,
-                    batch_pause_min = pause_min,
-                    batch_pause_max = pause_max,
-                    max_parallel    = max_par,
-                    max_per_hour    = max_per_h,
-                    filter_date_from= date_from,
-                    filter_date_to  = date_to,
-                )
-                self._editing_job_id = job_id
-                msg = f"✅ Job #{job_id} criado com sucesso!"
+            # Salva ou atualiza usando a API unificada de jobs.
+            job_id = self._job_manager.save_job(
+                source_channel  = source,
+                dest_channel    = dest,
+                mode            = mode,
+                name            = name,
+                batch_size      = batch_size,
+                delay_base      = delay_base,
+                delay_random    = delay_rand,
+                batch_pause_min = pause_min,
+                batch_pause_max = pause_max,
+                max_parallel    = max_par,
+                max_per_hour    = max_per_h,
+                filter_date_from= date_from,
+                filter_date_to  = date_to,
+                job_id          = self._editing_job_id,
+            )
+            # Se estava editando, mantém o ID atual; caso contrário passa a editar o novo.
+            self._editing_job_id = job_id
+            msg = f"✅ Job #{job_id} salvo com sucesso!"
 
         except Exception as e:
             import traceback
@@ -624,8 +602,9 @@ class ConfigTab(ctk.CTkFrame):
             logging.getLogger(__name__).error(f"Erro ao salvar job:\n{tb}")
             return
 
-        # Atualiza interface ANTES de mostrar mensagem para garantir refresh
+        # Atualiza interface imediatamente após salvar
         self.refresh_job_list()
+        self.after(0, self.refresh_job_list)
 
         # Atualiza dropdowns em outras abas (dashboard, etc.)
         try:
@@ -649,8 +628,7 @@ class ConfigTab(ctk.CTkFrame):
             f"Esta ação não pode ser desfeita."
         ):
             try:
-                from core.db import get_db
-                get_db().delete_job(self._editing_job_id)
+                self._job_manager.delete_job(self._editing_job_id)
                 job_id = self._editing_job_id
                 self._editing_job_id = None
                 self._clear_form()

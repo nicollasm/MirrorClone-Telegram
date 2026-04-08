@@ -58,6 +58,8 @@ class RateTracker:
 
     def is_rate_limited(self) -> bool:
         """Retorna True se o limite por hora foi atingido."""
+        if self.max_per_hour <= 0:
+            return False
         return self.get_current_rate() >= self.max_per_hour
 
     async def wait_if_limited(self):
